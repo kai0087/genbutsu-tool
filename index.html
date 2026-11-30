@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>現物表示マス編集（スマホ最適UI）</title>
 <style>
 :root {
@@ -351,6 +351,20 @@ select, input[type=number], input[type=text] {
 .sheet-actions button.primary { color: #fff; background: var(--accent); border-color: var(--accent); }
 small.help { display: block; color: #555; font-size: 11px; line-height: 1.45; margin-top: 4px; }
 
+/* iPhoneは文字サイズ16px未満の入力欄をタップすると画面が勝手に拡大されるため、編集画面の入力欄は16pxにする */
+.bottom-sheet input, .bottom-sheet select, .bottom-sheet textarea { font-size: 16px; }
+.save-list { max-height: 34vh; overflow-y: auto; border: 1px solid #ddd; border-radius: 6px; }
+.save-empty { padding: 12px; color: #666; font-size: 13px; }
+.save-row { display: flex; align-items: center; gap: 8px; padding: 8px; border-bottom: 1px solid #eee; }
+.save-row:last-child { border-bottom: none; }
+.save-info { flex: 1; min-width: 0; }
+.save-info strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #111; font-size: 14px; }
+.save-info small { color: #666; font-size: 11px; }
+.save-btns { display: flex; gap: 6px; }
+.save-btns button { color: #111; background: #f3f4f6; border-color: #bbb; }
+.save-btns button.danger { color: #b3261e; background: #fdecea; border-color: #f3b6b2; }
+#saveOverwrite:disabled { opacity: .4; }
+
 /* カラー設定メニュー */
 .color-options { display: grid; gap: 8px; }
 .color-opt { display: flex; align-items: center; gap: 12px; min-height: 48px; font-size: 16px; font-weight: 700; text-align: left; }
@@ -420,6 +434,7 @@ small.help { display: block; color: #555; font-size: 11px; line-height: 1.45; ma
   <button type="button" class="primary" id="addParent">＋ 親</button>
   <button type="button" id="addFree">＋ フリーマス</button>
   <button type="button" id="colorSetting">カラー設定</button>
+  <button type="button" id="saveBtn">保存</button>
   <input id="imageFile" type="file" accept="image/*" hidden>
 </nav>
 
@@ -441,6 +456,23 @@ small.help { display: block; color: #555; font-size: 11px; line-height: 1.45; ma
       <button type="button" id="cancelParent">キャンセル</button>
       <button type="button" class="primary" id="confirmParent">追加</button>
     </div>
+  </div>
+</div>
+
+<!-- 保存・読み込み -->
+<div id="saveDialog" class="sheet-backdrop center-dialog" hidden>
+  <div class="bottom-sheet">
+    <div class="sheet-head">
+      <h3>保存・読み込み</h3>
+      <button type="button" class="sheet-close" data-close="saveDialog">閉じる</button>
+    </div>
+    <div class="field"><label for="saveName">保存名</label><input id="saveName" type="text"></div>
+    <div class="sheet-actions" style="justify-content:flex-start">
+      <button type="button" class="primary" id="saveNew">新規保存</button>
+      <button type="button" id="saveOverwrite">上書き保存</button>
+    </div>
+    <small class="help" id="saveStatus"></small>
+    <div class="field"><label>保存済み（この端末のブラウザ内のみ）</label><div id="saveList" class="save-list"></div></div>
   </div>
 </div>
 
@@ -1134,9 +1166,12 @@ small.help { display: block; color: #555; font-size: 11px; line-height: 1.45; ma
  function cancelDrag() {
   if (!drag) return;
   const c = cells.find(x => x.id === drag.id);
-  if (c) Object.assign(c, drag.orig);
+  if (c) {
+   Object.assign(c, drag.orig);
+   placeCellEl(c); /* 指が触れているマスの部品を作り直さず、位置だけ戻す */
+   if (c.kind === 'parent') descendants(c.id).forEach(placeCellEl);
+  }
   drag = null;
-  render();
  }
 
  /* 指の中心点を動かさないまま倍率だけ変える */
@@ -1321,7 +1356,7 @@ small.help { display: block; color: #555; font-size: 11px; line-height: 1.45; ma
 
  /* キーボードや各種バーの出し入れで画面位置がズレたら元に戻す */
  const blurActive = () => { const a = document.activeElement; if (a && a !== document.body && a.blur) a.blur(); };
- let lastEditAt = 0;
+ let lastEditAt = 0, healCount = 0, lastHealAt = 0;
  document.addEventListener('focusin', () => { lastEditAt = Date.now(); });
  document.addEventListener('focusout', () => { lastEditAt = Date.now(); });
  const isEditing = () => { const a = document.activeElement; return !!a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName); };
@@ -1331,6 +1366,27 @@ small.help { display: block; color: #555; font-size: 11px; line-height: 1.45; ma
  if (window.visualViewport) {
   window.visualViewport.addEventListener('resize', healViewport);
   window.visualViewport.addEventListener('scroll', healViewport);
+ }
+
+ /* ブラウザ側のページ拡大縮小（このアプリの拡大縮小とは別物）が起きたら、自動で元に戻す */
+ const pageNeedsHeal = () => !!window.visualViewport && Math.abs(window.visualViewport.scale - 1) > 0.02;
+ function resetPageZoom() {
+  const meta = document.querySelector('meta[name=viewport]');
+  if (!meta) return;
+  const base = meta.getAttribute('content');
+  healCount++;
+  lastHealAt = Date.now();
+  meta.setAttribute('content', 'width=device-width,initial-scale=1,minimum-scale=0.99,maximum-scale=1.01,viewport-fit=cover');
+  setTimeout(() => { meta.setAttribute('content', base); window.scrollTo(0, 0); }, 80);
+ }
+ let healTimer = null;
+ const scheduleHeal = () => {
+  clearTimeout(healTimer);
+  healTimer = setTimeout(() => { if (!isEditing() && pageNeedsHeal() && Date.now() - lastHealAt > 600) resetPageZoom(); }, 400);
+ };
+ if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', scheduleHeal);
+  window.visualViewport.addEventListener('scroll', scheduleHeal);
  }
 
  /* キーボードの高さ(--kb)と、見えてる高さ(--vvh)を測って、編集画面に伝える */
@@ -1365,7 +1421,7 @@ small.help { display: block; color: #555; font-size: 11px; line-height: 1.45; ma
   const vv = window.visualViewport;
   dbgEl.textContent =
    'pointers=' + pointers.size + ' drag=' + (drag ? 'ON' : '-') + ' pinch=' + (pinch ? 'ON' : '-') + ' pan=' + (pan ? 'ON' : '-') + '\n' +
-   'selected=' + selected + ' scale=' + (+currentScale).toFixed(2) + '\n' +
+   'selected=' + selected + ' scale=' + (+currentScale).toFixed(2) + ' heal=' + healCount + '\n' +
    'inner=' + window.innerWidth + 'x' + window.innerHeight + ' scroll=' + window.scrollX + ',' + window.scrollY + '\n' +
    (vv ? 'vv scale=' + vv.scale.toFixed(2) + ' off=' + Math.round(vv.offsetLeft) + ',' + Math.round(vv.offsetTop) + ' size=' + Math.round(vv.width) + 'x' + Math.round(vv.height) : 'vv なし') + '\n' +
    dbgLast;
@@ -1438,6 +1494,136 @@ small.help { display: block; color: #555; font-size: 11px; line-height: 1.45; ma
   applyPaperColor();
   $('colorDialog').hidden = true;
  });
+
+ /* ---- 保存（この端末のブラウザ内に保存：IndexedDB） ---- */
+ const DB_NAME = 'genbutsu-tool', STORE = 'records';
+ const HEADER_IDS = ['sheetTitle', 'processName', 'engineType', 'ttValue', 'createdDate'];
+ let currentRecordId = null, currentRecordName = '';
+ const dbOpen = () => new Promise((resolve, reject) => {
+  if (!window.indexedDB) { reject(new Error('この環境では保存機能が使えません')); return; }
+  let r;
+  try { r = indexedDB.open(DB_NAME, 1); } catch (err) { reject(err); return; }
+  r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains(STORE)) r.result.createObjectStore(STORE, { keyPath: 'id' }); };
+  r.onsuccess = () => resolve(r.result);
+  r.onerror = () => reject(r.error || new Error('保存領域を開けません'));
+ });
+ const dbRun = (mode, fn) => dbOpen().then(db => new Promise((resolve, reject) => {
+  const tx = db.transaction(STORE, mode);
+  const req = fn(tx.objectStore(STORE));
+  tx.oncomplete = () => { db.close(); resolve(req ? req.result : undefined); };
+  tx.onerror = () => { db.close(); reject(tx.error || new Error('保存に失敗しました')); };
+  tx.onabort = () => { db.close(); reject(tx.error || new Error('保存が中断されました（容量不足の可能性）')); };
+ }));
+ const fmtTime = ts => new Date(ts).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+ const saveStatus = msg => { $('saveStatus').textContent = msg; };
+ function defaultSaveName() {
+  const base = $('processName').value.trim() || $('sheetTitle').value.trim() || '無題';
+  return base + ' ' + fmtTime(Date.now());
+ }
+ function updateSaveButtons() { $('saveOverwrite').disabled = !currentRecordId; }
+
+ function snapshot() {
+  const header = {};
+  HEADER_IDS.forEach(id => { header[id] = $(id).value; });
+  return JSON.parse(JSON.stringify({
+   paperSize: $('paperSize').value, orientation: $('orientation').value,
+   colorKey: paperColorKey, gridToggle: $('gridToggle').checked,
+   header, cells, nextId
+  }));
+ }
+ function restoreSnapshot(data) {
+  $('paperSize').value = data.paperSize;
+  $('orientation').value = data.orientation;
+  $('gridToggle').checked = !!data.gridToggle;
+  HEADER_IDS.forEach(id => { if (data.header && data.header[id] !== undefined) $(id).value = data.header[id]; });
+  paperColorKey = PAPER_COLORS[data.colorKey] ? data.colorKey : 'none';
+  applyPaperColor();
+  cells = Array.isArray(data.cells) ? data.cells : [];
+  nextId = data.nextId || (cells.reduce((m, c) => Math.max(m, c.id), 0) + 1);
+  selected = null; focusedParentId = null; drag = null;
+  paperSetup();
+ }
+
+ async function renderSaveList() {
+  const box = $('saveList');
+  box.textContent = '';
+  let list;
+  try { list = await dbRun('readonly', s => s.getAll()); }
+  catch (err) { saveStatus('この環境では保存・読み込みができません（' + (err && err.message ? err.message : err) + '）'); return; }
+  list.sort((a, b) => b.savedAt - a.savedAt);
+  if (!list.length) {
+   const d = document.createElement('div');
+   d.className = 'save-empty';
+   d.textContent = '保存データはまだありません';
+   box.appendChild(d);
+   return;
+  }
+  list.forEach(rec => {
+   const row = document.createElement('div');
+   row.className = 'save-row';
+   const info = document.createElement('div');
+   info.className = 'save-info';
+   const nm = document.createElement('strong');
+   nm.textContent = rec.name;
+   const tm = document.createElement('small');
+   tm.textContent = fmtTime(rec.savedAt) + (rec.id === currentRecordId ? '　・　現在開いている保存' : '');
+   info.appendChild(nm); info.appendChild(tm);
+   const btns = document.createElement('div');
+   btns.className = 'save-btns';
+   const open = document.createElement('button');
+   open.type = 'button'; open.textContent = '開く'; open.dataset.act = 'open'; open.dataset.id = rec.id;
+   const del = document.createElement('button');
+   del.type = 'button'; del.textContent = '削除'; del.className = 'danger'; del.dataset.act = 'del'; del.dataset.id = rec.id;
+   btns.appendChild(open); btns.appendChild(del);
+   row.appendChild(info); row.appendChild(btns);
+   box.appendChild(row);
+  });
+ }
+
+ async function doSave(overwrite) {
+  const name = $('saveName').value.trim() || defaultSaveName();
+  const rec = { id: (overwrite && currentRecordId) ? currentRecordId : 'r' + Date.now(), name, savedAt: Date.now(), data: snapshot() };
+  try { await dbRun('readwrite', s => s.put(rec)); }
+  catch (err) { saveStatus('保存できませんでした：' + (err && err.message ? err.message : err)); return; }
+  currentRecordId = rec.id; currentRecordName = name;
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  saveStatus('保存しました：' + name + '（' + fmtTime(rec.savedAt) + '）');
+  updateSaveButtons();
+  await renderSaveList();
+ }
+
+ $('saveBtn').onclick = () => {
+  $('saveName').value = currentRecordId ? currentRecordName : defaultSaveName();
+  saveStatus('');
+  updateSaveButtons();
+  $('saveDialog').hidden = false;
+  renderSaveList();
+ };
+ $('saveNew').onclick = () => { doSave(false); };
+ $('saveOverwrite').onclick = () => { doSave(true); };
+ $('saveList').addEventListener('click', async e => {
+  const b = e.target.closest('button[data-act]');
+  if (!b) return;
+  const id = b.dataset.id;
+  try {
+   if (b.dataset.act === 'open') {
+    const rec = await dbRun('readonly', s => s.get(id));
+    if (!rec) return;
+    if (!confirm('「' + rec.name + '」を開きます。今の画面の内容は消えます。よろしいですか？')) return;
+    restoreSnapshot(rec.data);
+    currentRecordId = rec.id; currentRecordName = rec.name;
+    $('saveDialog').hidden = true;
+   } else if (b.dataset.act === 'del') {
+    if (!confirm('この保存データを削除します。よろしいですか？')) return;
+    await dbRun('readwrite', s => s.delete(id));
+    if (id === currentRecordId) { currentRecordId = null; currentRecordName = ''; updateSaveButtons(); }
+    saveStatus('削除しました');
+    await renderSaveList();
+   }
+  } catch (err) {
+   saveStatus('操作できませんでした：' + (err && err.message ? err.message : err));
+  }
+ });
  $('rotateLeft').onclick = () => rotateSelectedImage(-90);
  $('rotateRight').onclick = () => rotateSelectedImage(90);
 
@@ -1452,9 +1638,9 @@ small.help { display: block; color: #555; font-size: 11px; line-height: 1.45; ma
   }
   const reader = new FileReader();
   reader.onload = () => {
-   /* 幅95×高さ70mm。親より大きい時は親に収める。下枠を0点として下に揃え、左右は中央 */
+   /* 幅95×高さ65mm。親より大きい時は親に収める。下枠を0点として下に揃え、左右は中央 */
    const imgW = Math.min(95, parent.w);
-   const imgH = Math.min(70, parent.h);
+   const imgH = Math.min(65, parent.h);
    const c = {
     id: nextId++, kind: 'image', parentId: parent.id,
     x: Math.round(((parent.w - imgW) / 2) * 10) / 10,
@@ -1515,7 +1701,7 @@ small.help { display: block; color: #555; font-size: 11px; line-height: 1.45; ma
   syncPanel();
  };
 
- $('resetZoom').onclick = () => { fitStage(); };
+ $('resetZoom').onclick = () => { if (pageNeedsHeal()) resetPageZoom(); fitStage(); };
  $('openSettings').onclick = () => { $('settingsSheet').hidden = false; };
  document.querySelectorAll('.sheet-close').forEach(btn => {
   btn.onclick = () => { blurActive(); $(btn.dataset.close).hidden = true; };
