@@ -283,12 +283,15 @@ select, input[type=number], input[type=text] {
   z-index: 60;
 }
 .bottom-bar button {
-  flex: 1;
+  flex: 1 1 0;
+  min-width: 0;
   height: 40px;
-  font-size: 12px;
-  padding: 4px 6px;
+  font-size: clamp(9px, 2.8vw, 11px); /* 細い画面でも5ボタンが収まるよう、文字を自動で小さくする */
+  padding: 4px 1px;
   white-space: nowrap;
 }
+#toast { position: fixed; left: 12px; right: 12px; top: calc(56px + env(safe-area-inset-top, 0px)); z-index: 2100; background: rgba(24,24,27,.94); color: #fff; font-size: 13px; padding: 10px 12px; border-radius: 10px; border: 1px solid #555; text-align: center; pointer-events: none; }
+#toast[hidden] { display: none; }
 
 /* ボトムシート＆ダイアログ */
 .sheet-backdrop {
@@ -424,6 +427,7 @@ small.help { display: block; color: #555; font-size: 11px; line-height: 1.45; ma
 </section>
 </div>
 <div id="errorBanner" hidden></div>
+<div id="toast" hidden></div>
 <div id="updateBanner" hidden onclick="location.reload()">新しいバージョンがあります。ここをタップして更新</div>
 
 <!-- 選択マスの種類に応じて切り替わるフローティング・ポップアップ -->
@@ -431,11 +435,13 @@ small.help { display: block; color: #555; font-size: 11px; line-height: 1.45; ma
 
 <!-- 下部固定ツールバー -->
 <nav class="bottom-bar">
-  <button type="button" class="primary" id="addParent">＋ 親</button>
-  <button type="button" id="addFree">＋ フリーマス</button>
+  <button type="button" class="primary" id="addParent">＋親</button>
+  <button type="button" id="addFree">＋フリーマス</button>
+  <button type="button" id="batchImage">一括画像</button>
   <button type="button" id="colorSetting">カラー設定</button>
   <button type="button" id="saveBtn">保存</button>
   <input id="imageFile" type="file" accept="image/*" hidden>
+  <input id="batchImageFile" type="file" accept="image/*" multiple hidden>
 </nav>
 
 <!-- 親構成選択 -->
@@ -1627,35 +1633,122 @@ small.help { display: block; color: #555; font-size: 11px; line-height: 1.45; ma
  $('rotateLeft').onclick = () => rotateSelectedImage(-90);
  $('rotateRight').onclick = () => rotateSelectedImage(90);
 
- $('imageFile').onchange = e => {
+ /* ---- 画像の取り込み：長辺1200pxに縮小し、JPEG(品質85%)で保存（容量削減） ---- */
+ const IMG_MAX = 1200, IMG_QUALITY = 0.85;
+ let toastTimer = null;
+ function showToast(msg, ms) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  if (ms) toastTimer = setTimeout(() => { t.hidden = true; }, ms);
+ }
+ function loadImageFile(file) {
+  return new Promise((resolve, reject) => {
+   const url = URL.createObjectURL(file);
+   const img = new Image();
+   img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+   img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('画像を読み込めません（' + (file.name || '名称不明') + '）')); };
+   img.src = url;
+  });
+ }
+ async function fileToCompactDataURL(file) {
+  const img = await loadImageFile(file); /* 写真の向き(EXIF)は、ブラウザが読み込み時に反映する */
+  const sw = img.naturalWidth, sh = img.naturalHeight;
+  const k = Math.min(1, IMG_MAX / Math.max(sw, sh));
+  const w = Math.max(1, Math.round(sw * k)), h = Math.max(1, Math.round(sh * k));
+  const cv = document.createElement('canvas');
+  cv.width = w; cv.height = h;
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#ffffff'; /* 透明部分は白（JPEGは透明を持てないため） */
+  ctx.fillRect(0, 0, w, h);
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, 0, 0, w, h);
+  const url = cv.toDataURL('image/jpeg', IMG_QUALITY);
+  cv.width = 0; cv.height = 0; /* メモリを早めに解放 */
+  return url;
+ }
+ /* 幅95×高さ65mm。親より大きい時は親に収める。下枠を0点として下に揃え、左右は中央 */
+ function makeImageCell(parent, dataUrl, name) {
+  const imgW = Math.min(95, parent.w);
+  const imgH = Math.min(65, parent.h);
+  const c = {
+   id: nextId++, kind: 'image', parentId: parent.id,
+   x: Math.round(((parent.w - imgW) / 2) * 10) / 10,
+   y: Math.round((parent.h - imgH) * 10) / 10,
+   w: imgW, h: imgH,
+   text: name || '', contentData: dataUrl, rotation: 0,
+   bg: 'transparent', textColor: '#111111', fontSize: 22
+  };
+  cells.push(c);
+  return c;
+ }
+
+ $('imageFile').onchange = async e => {
   const file = e.target.files && e.target.files[0];
+  e.target.value = '';
   if (!file) return;
   const parent = targetParent();
   if (!parent) {
    alert('画像を配置する親を選択してから画像挿入してください。');
-   e.target.value = '';
    return;
   }
-  const reader = new FileReader();
-  reader.onload = () => {
-   /* 幅95×高さ65mm。親より大きい時は親に収める。下枠を0点として下に揃え、左右は中央 */
-   const imgW = Math.min(95, parent.w);
-   const imgH = Math.min(65, parent.h);
-   const c = {
-    id: nextId++, kind: 'image', parentId: parent.id,
-    x: Math.round(((parent.w - imgW) / 2) * 10) / 10,
-    y: Math.round((parent.h - imgH) * 10) / 10,
-    w: imgW, h: imgH,
-    text: file.name, contentData: reader.result, rotation: 0,
-    bg: 'transparent', textColor: '#111111', fontSize: 22
-   };
-   cells.push(c);
+  showToast('画像を縮小して取り込み中…');
+  try {
+   const url = await fileToCompactDataURL(file);
+   const c = makeImageCell(parent, url, file.name);
    selected = c.id;
    render();
    syncPanel();
-  };
-  reader.readAsDataURL(file);
+   $('toast').hidden = true;
+  } catch (err) {
+   showToast(err && err.message ? err.message : '画像を取り込めませんでした', 4000);
+  }
+ };
+
+ /* ---- 一括画像：選んだ写真を、画像が未挿入の親へ、並び順（左→右、上→下）に1枚ずつ入れる。フリーマスは対象外 ---- */
+ let batchBusy = false;
+ const hasPicture = p => cells.some(x => x.parentId === p.id && x.kind === 'image' && x.type !== 'textImage');
+ $('batchImage').onclick = () => {
+  if (batchBusy) return;
+  const frames = cells.filter(c => c.kind === 'parent' && !c.free && !hasPicture(c));
+  if (!frames.length) { showToast('画像が未挿入の親がありません。先に「＋親」で親を追加してください。', 4000); return; }
+  $('batchImageFile').click();
+ };
+ $('batchImageFile').onchange = async e => {
+  const files = [...(e.target.files || [])];
   e.target.value = '';
+  if (!files.length || batchBusy) return;
+  const frames = cells
+   .filter(c => c.kind === 'parent' && !c.free && !hasPicture(c))
+   .sort((a, b) => ((a.slotIndex ?? 1e9) - (b.slotIndex ?? 1e9)) || (a.id - b.id));
+  if (!frames.length) { showToast('画像が未挿入の親がありません。', 4000); return; }
+  const n = Math.min(files.length, frames.length);
+  batchBusy = true;
+  $('batchImage').disabled = true;
+  let ok = 0, fail = 0;
+  try {
+   for (let i = 0; i < n; i++) {
+    showToast('画像を取り込み中… ' + (i + 1) + ' / ' + n);
+    try {
+     const url = await fileToCompactDataURL(files[i]);
+     makeImageCell(frames[i], url, files[i].name);
+     ok++;
+    } catch (err) { fail++; }
+    await new Promise(r => setTimeout(r, 0)); /* 画面が固まらないよう、1枚ごとに一息入れる */
+   }
+  } finally {
+   batchBusy = false;
+   $('batchImage').disabled = false;
+  }
+  selected = null;
+  render();
+  syncPanel();
+  fitStage();
+  let msg = ok + '枚を順番に挿入しました。';
+  if (files.length > n) msg += '親が足りないため、残り' + (files.length - n) + '枚は入れていません。';
+  if (fail) msg += '読み込めなかった画像：' + fail + '枚。';
+  showToast(msg, 6000);
  };
 
  $('textImageClearBg').onchange = () => { $('textImageBgField').hidden = $('textImageClearBg').checked; };
