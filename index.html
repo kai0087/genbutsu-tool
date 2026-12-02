@@ -156,7 +156,8 @@ select, input[type=number], input[type=text] {
   overflow: hidden;
 }
 .sheet-header .sheet-title { font-size: 14px; font-weight: 800; white-space: nowrap; }
-.sheet-header .sheet-title input { width: 43mm; font-weight: 800; font-size: 14px; }
+.sheet-header .sheet-title { font-size: 14px; font-weight: 800; }
+.sheet-header .sheet-title select { width: 24mm; font-weight: 800; font-size: 14px; border: 1px solid #777; padding: 2px; background-color: transparent; color: #111; }
 .sheet-header label { display: flex; align-items: center; gap: 3px; white-space: nowrap; flex: 0 0 auto; font-size: 11px; font-weight: 700; }
 .sheet-header input { width: 29mm; min-width: 0; border: 1px solid #777; padding: 2px; font-size: 11px; font-weight: 600; background: transparent; }
 
@@ -368,17 +369,13 @@ small.help { display: block; color: #555; font-size: 11px; line-height: 1.45; ma
 .save-btns button.danger { color: #b3261e; background: #fdecea; border-color: #f3b6b2; }
 #saveOverwrite:disabled { opacity: .4; }
 
-/* カラー設定メニュー */
-.color-options { display: grid; gap: 8px; }
-.color-opt { display: flex; align-items: center; gap: 12px; min-height: 48px; font-size: 16px; font-weight: 700; text-align: left; }
-.color-opt::before { content: ""; width: 28px; height: 28px; border-radius: 6px; border: 1px solid #888; background: var(--c); flex: 0 0 auto; }
-.color-opt[aria-pressed="true"] { outline: 3px solid #1f6feb; }
 .cell.parent.free { z-index: 10 !important; }
 .cell.parent.free.selected { z-index: 10 !important; }
 
 /* 印刷時 */
 @media print {
   #stage, #paper { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .sheet-header select { -webkit-appearance: none; appearance: none; background-image: none; }
   html, body { height: auto !important; overflow: visible !important; background: #fff !important; color: #111 !important; display: block !important; position: static !important; }
   .stage-area { display: block !important; position: static !important; }
   .stage-sizer { position: static !important; margin: 0 !important; }
@@ -410,7 +407,9 @@ small.help { display: block; color: #555; font-size: 11px; line-height: 1.45; ma
     <div class="stage" id="stage">
       <div id="paper">
         <div class="sheet-header" id="sheetHeader">
-          <label class="sheet-title"><input id="sheetTitle" type="text" value="車型別部品表示票" aria-label="表示票タイトル"></label>
+          <label class="sheet-title">車型記号 <select id="vehicleCode" aria-label="車型記号">
+            <option value="L4">L4</option><option value="V6">V6</option><option value="GD">GD</option><option value="none" selected>なし</option>
+          </select></label>
           <label>工程名 <input id="processName" type="text" placeholder="工程名"></label>
           <label>E/G型式 <input id="engineType" type="text" placeholder="E/G型式"></label>
           <label>T/T <input id="ttValue" type="text" placeholder="T/T"></label>
@@ -438,7 +437,6 @@ small.help { display: block; color: #555; font-size: 11px; line-height: 1.45; ma
   <button type="button" class="primary" id="addParent">＋親</button>
   <button type="button" id="addFree">＋フリーマス</button>
   <button type="button" id="batchImage">一括画像</button>
-  <button type="button" id="colorSetting">カラー設定</button>
   <button type="button" id="saveBtn">保存</button>
   <input id="imageFile" type="file" accept="image/*" hidden>
   <input id="batchImageFile" type="file" accept="image/*" multiple hidden>
@@ -479,22 +477,6 @@ small.help { display: block; color: #555; font-size: 11px; line-height: 1.45; ma
     </div>
     <small class="help" id="saveStatus"></small>
     <div class="field"><label>保存済み（この端末のブラウザ内のみ）</label><div id="saveList" class="save-list"></div></div>
-  </div>
-</div>
-
-<!-- カラー設定（印刷時の余白の色） -->
-<div id="colorDialog" class="sheet-backdrop center-dialog" hidden>
-  <div class="bottom-sheet">
-    <div class="sheet-head">
-      <h3>カラー設定（余白の色）</h3>
-      <button type="button" class="sheet-close" data-close="colorDialog">閉じる</button>
-    </div>
-    <div class="color-options" id="colorOptions">
-      <button type="button" class="color-opt" data-color="L4" style="--c:#4caf50">L4　緑</button>
-      <button type="button" class="color-opt" data-color="V6" style="--c:#3b82f6">V6　青</button>
-      <button type="button" class="color-opt" data-color="GD" style="--c:#e5484d">GD　赤</button>
-      <button type="button" class="color-opt" data-color="none" style="--c:#ffffff">なし（白）</button>
-    </div>
   </div>
 </div>
 
@@ -865,7 +847,6 @@ small.help { display: block; color: #555; font-size: 11px; line-height: 1.45; ma
   const col = PAPER_COLORS[paperColorKey] || '#ffffff';
   paper.style.background = col;
   stage.style.background = col;
-  document.querySelectorAll('.color-opt').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.color === paperColorKey)));
  }
 
  /* ---- フリーマス：用紙のどこにでも置ける・大きさも自由な枠。中に子・画像・文字画像を自由に配置 ---- */
@@ -1492,18 +1473,15 @@ small.help { display: block; color: #555; font-size: 11px; line-height: 1.45; ma
  $('qty').addEventListener('change', updateFromPanel);
 
  $('addFree').onclick = () => { addFreeCell(); };
- $('colorSetting').onclick = () => { applyPaperColor(); $('colorDialog').hidden = false; };
- $('colorOptions').addEventListener('click', e => {
-  const b = e.target.closest('button[data-color]');
-  if (!b) return;
-  paperColorKey = b.dataset.color;
+ /* 車型記号を選ぶと、余白の色が決まる（L4＝緑、V6＝青、GD＝赤、なし＝白） */
+ $('vehicleCode').addEventListener('change', () => {
+  paperColorKey = $('vehicleCode').value;
   applyPaperColor();
-  $('colorDialog').hidden = true;
  });
 
  /* ---- 保存（この端末のブラウザ内に保存：IndexedDB） ---- */
  const DB_NAME = 'genbutsu-tool', STORE = 'records';
- const HEADER_IDS = ['sheetTitle', 'processName', 'engineType', 'ttValue', 'createdDate'];
+ const HEADER_IDS = ['vehicleCode', 'processName', 'engineType', 'ttValue', 'createdDate'];
  let currentRecordId = null, currentRecordName = '';
  const dbOpen = () => new Promise((resolve, reject) => {
   if (!window.indexedDB) { reject(new Error('この環境では保存機能が使えません')); return; }
@@ -1523,8 +1501,9 @@ small.help { display: block; color: #555; font-size: 11px; line-height: 1.45; ma
  const fmtTime = ts => new Date(ts).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
  const saveStatus = msg => { $('saveStatus').textContent = msg; };
  function defaultSaveName() {
-  const base = $('processName').value.trim() || $('sheetTitle').value.trim() || '無題';
-  return base + ' ' + fmtTime(Date.now());
+  const code = $('vehicleCode').value !== 'none' ? $('vehicleCode').value + ' ' : '';
+  const base = $('processName').value.trim() || '無題';
+  return code + base + ' ' + fmtTime(Date.now());
  }
  function updateSaveButtons() { $('saveOverwrite').disabled = !currentRecordId; }
 
@@ -1542,7 +1521,10 @@ small.help { display: block; color: #555; font-size: 11px; line-height: 1.45; ma
   $('orientation').value = data.orientation;
   $('gridToggle').checked = !!data.gridToggle;
   HEADER_IDS.forEach(id => { if (data.header && data.header[id] !== undefined) $(id).value = data.header[id]; });
-  paperColorKey = PAPER_COLORS[data.colorKey] ? data.colorKey : 'none';
+  /* 車型記号：新形式はヘッダーに保存。古い保存データは、余白の色から車型記号を復元 */
+  const code = (data.header && PAPER_COLORS[data.header.vehicleCode]) ? data.header.vehicleCode : (PAPER_COLORS[data.colorKey] ? data.colorKey : 'none');
+  $('vehicleCode').value = code;
+  paperColorKey = code;
   applyPaperColor();
   cells = Array.isArray(data.cells) ? data.cells : [];
   nextId = data.nextId || (cells.reduce((m, c) => Math.max(m, c.id), 0) + 1);
