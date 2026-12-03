@@ -142,24 +142,30 @@ select, input[type=number], input[type=text] {
   top: 0; left: 0; right: 0;
   height: 10%;
   border-bottom: 1px solid #111;
-  display: flex;
+  /* 2段：左は E/G型式（2段ぶん）、右の上段＝工程名・T/T、下段＝作成日 */
+  display: grid;
+  grid-template-columns: 30mm minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: 1fr 1fr;
+  column-gap: 3mm;
+  row-gap: 1mm;
   align-items: center;
-  justify-content: flex-start;
-  gap: 5px;
   padding: 1.5mm 2.5mm;
   font-size: 12px;
   font-weight: 700;
   background: #fff;
   z-index: 5;
-  flex-wrap: nowrap;
   white-space: nowrap;
   overflow: hidden;
 }
-.sheet-header .sheet-title { font-size: 14px; font-weight: 800; white-space: nowrap; }
-.sheet-header .sheet-title { font-size: 14px; font-weight: 800; }
-.sheet-header .sheet-title select { width: 24mm; font-weight: 800; font-size: 14px; border: 1px solid #777; padding: 2px; background-color: transparent; color: #111; }
-.sheet-header label { display: flex; align-items: center; gap: 3px; white-space: nowrap; flex: 0 0 auto; font-size: 11px; font-weight: 700; }
-.sheet-header input { width: 29mm; min-width: 0; border: 1px solid #777; padding: 2px; font-size: 11px; font-weight: 600; background: transparent; }
+.sheet-header .hd-eg { grid-column: 1; grid-row: 1 / span 2; display: flex; flex-direction: column; justify-content: center; gap: 1mm; min-width: 0; }
+.sheet-header .hd-eg-label { font-size: 12px; font-weight: 800; line-height: 1; }
+.sheet-header .hd-eg select { width: 100%; font-size: 26px; font-weight: 900; line-height: 1.1; text-align: center; text-align-last: center; border: 1.5px solid #333; border-radius: 0; padding: 1px 2px; background-color: transparent; color: #111; }
+.sheet-header .hd-proc { grid-column: 2; grid-row: 1; }
+.sheet-header .hd-tt   { grid-column: 3; grid-row: 1; }
+.sheet-header .hd-date { grid-column: 2; grid-row: 2; }
+.sheet-header label { display: flex; align-items: center; gap: 3px; white-space: nowrap; min-width: 0; font-size: 12px; font-weight: 800; }
+.sheet-header label input { flex: 1 1 auto; width: 0; min-width: 0; border: 1px solid #777; padding: 2px 3px; font-size: 14px; font-weight: 700; background: transparent; color: #111; }
+.sheet-header .hd-date input { flex: 0 1 38mm; }
 
 #paper { position: absolute; inset: 0; overflow: hidden; }
 .grid-bg {
@@ -407,13 +413,15 @@ small.help { display: block; color: #555; font-size: 11px; line-height: 1.45; ma
     <div class="stage" id="stage">
       <div id="paper">
         <div class="sheet-header" id="sheetHeader">
-          <label class="sheet-title">車型記号 <select id="vehicleCode" aria-label="車型記号">
-            <option value="L4">L4</option><option value="V6">V6</option><option value="GD">GD</option><option value="none" selected>なし</option>
-          </select></label>
-          <label>工程名 <input id="processName" type="text" placeholder="工程名"></label>
-          <label>E/G型式 <input id="engineType" type="text" placeholder="E/G型式"></label>
-          <label>T/T <input id="ttValue" type="text" placeholder="T/T"></label>
-          <label>作成日 <input id="createdDate" type="date"></label>
+          <div class="hd-eg">
+            <span class="hd-eg-label">E/G型式</span>
+            <select id="engineType" aria-label="E/G型式">
+              <option value="none" selected>—</option><option value="L4">L4</option><option value="V6">V6</option><option value="GD">GD</option>
+            </select>
+          </div>
+          <label class="hd-proc">工程名 <input id="processName" type="text" placeholder="工程名"></label>
+          <label class="hd-tt">T/T <input id="ttValue" type="text" placeholder="T/T"></label>
+          <label class="hd-date">作成日 <input id="createdDate" type="date"></label>
         </div>
         <div class="grid-bg" id="gridBg" hidden></div>
         <svg class="border-layer" id="borderLayer-parent" aria-hidden="true"><path id="borderPath-parent" fill="none" stroke="#222" stroke-width="1.5" stroke-linejoin="miter"/></svg>
@@ -648,8 +656,9 @@ small.help { display: block; color: #555; font-size: 11px; line-height: 1.45; ma
  }
 
  function relayoutParentsToGrid() {
-  const parents = cells.filter(c => c.kind === 'parent' && !c.free);
+  const parents = cells.filter(isSlotted);
   parents.forEach((p, idx) => {
+   if (p.free && p.moved) { p.slotIndex = idx; return; } /* 動かしたフリーマスは、番号だけ持ち、位置はそのまま */
    const oldW = p.w || 1;
    const oldH = p.h || 1;
    const slot = getParentGridSlot(idx);
@@ -774,8 +783,11 @@ small.help { display: block; color: #555; font-size: 11px; line-height: 1.45; ma
   return { x: 0, y: 0, w: cw, h: ch };
  }
 
+ /* 定位置の番号を持つ枠：親と、「定位置から出発した」フリーマス（保存データの古いフリーマスは含めない） */
+ const isSlotted = c => c.kind === 'parent' && (!c.free || c.slotted);
+
  function nextAvailableParentSlotIndex() {
-  const used = new Set(cells.filter(c => c.kind === 'parent' && !c.free && typeof c.slotIndex === 'number').map(c => c.slotIndex));
+  const used = new Set(cells.filter(c => isSlotted(c) && typeof c.slotIndex === 'number').map(c => c.slotIndex));
   let idx = 0;
   while (used.has(idx)) idx++;
   return idx;
@@ -851,14 +863,13 @@ small.help { display: block; color: #555; font-size: 11px; line-height: 1.45; ma
 
  /* ---- フリーマス：用紙のどこにでも置ける・大きさも自由な枠。中に子・画像・文字画像を自由に配置 ---- */
  function addFreeCell() {
-  const [pw, ph] = dims();
-  const n = cells.filter(c => c.free).length;
-  const w = Math.min(60, pw), h = Math.min(40, ph * 0.9);
+  /* 親と同じルール：次の空き位置に、親と同じ大きさで置く。動かす・大きさを変えると、定位置から外れる */
+  const slotIdx = nextAvailableParentSlotIndex();
+  const slot = getParentGridSlot(slotIdx);
   const c = {
-   id: nextId++, kind: 'parent', free: true, parentId: null, format: 'free',
-   x: Math.round(Math.min(5 + n * 5, Math.max(0, pw - w)) * 10) / 10,
-   y: Math.round(Math.min(ph * 0.10 + 5 + n * 5, Math.max(0, ph - h)) * 10) / 10,
-   w, h, text: '', type: 'text', bg: '#ffffff', textColor: '#111111', fontSize: 28
+   id: nextId++, kind: 'parent', free: true, slotted: true, moved: false, slotIndex: slotIdx, parentId: null, format: 'free',
+   x: slot.x, y: slot.y, w: slot.w, h: slot.h,
+   text: '', type: 'text', bg: '#ffffff', textColor: '#111111', fontSize: 28
   };
   cells.push(c);
   selected = c.id;
@@ -981,7 +992,7 @@ small.help { display: block; color: #555; font-size: 11px; line-height: 1.45; ma
   else if (act === 'rotR') rotateSelectedImage(90);
   else if (act === 'dup') {
    if (c.kind === 'parent' && c.free) {
-    const copy = { ...c, id: nextId++, x: c.x + 5, y: c.y + 5 };
+    const copy = { ...c, id: nextId++, x: c.x + 5, y: c.y + 5, moved: true, slotIndex: nextAvailableParentSlotIndex() };
     cells.push(copy);
     descendants(c.id).forEach(ch => cells.push({ ...ch, id: nextId++, parentId: copy.id }));
     selected = copy.id;
@@ -1115,8 +1126,10 @@ small.help { display: block; color: #555; font-size: 11px; line-height: 1.45; ma
   if (!c) return;
   if (c.kind !== 'parent' || c.free) {
    const minSize = c.kind === 'child' ? 5 : 10;
-   c.w = Math.max(minSize, +get('w') || minSize);
-   c.h = Math.max(minSize, +get('h') || minSize);
+   const nw = Math.max(minSize, +get('w') || minSize), nh = Math.max(minSize, +get('h') || minSize);
+   if (c.free && (nw !== c.w || nh !== c.h)) c.moved = true;
+   c.w = nw;
+   c.h = nh;
   }
   if (c.bg !== 'transparent' || (e && e.target && e.target.id === 'bg')) c.bg = get('bg');
   c.fontSize = +get('fontSize') || 16;
@@ -1266,6 +1279,7 @@ small.help { display: block; color: #555; font-size: 11px; line-height: 1.45; ma
    const [pw, ph] = dims();
    c.x = Math.max(0, Math.min(c.x, pw - c.w));
    c.y = Math.max(0, Math.min(c.y, ph - c.h));
+   c.moved = true;
   }
   placeCellEl(c);
   if (c.free) descendants(c.id).forEach(placeCellEl); /* 動かしている間は対象マスの位置だけ更新（全再描画しない） */
@@ -1473,15 +1487,15 @@ small.help { display: block; color: #555; font-size: 11px; line-height: 1.45; ma
  $('qty').addEventListener('change', updateFromPanel);
 
  $('addFree').onclick = () => { addFreeCell(); };
- /* 車型記号を選ぶと、余白の色が決まる（L4＝緑、V6＝青、GD＝赤、なし＝白） */
- $('vehicleCode').addEventListener('change', () => {
-  paperColorKey = $('vehicleCode').value;
+ /* E/G型式を選ぶと、余白の色が決まる（L4＝緑、V6＝青、GD＝赤、未選択＝白） */
+ $('engineType').addEventListener('change', () => {
+  paperColorKey = $('engineType').value;
   applyPaperColor();
  });
 
  /* ---- 保存（この端末のブラウザ内に保存：IndexedDB） ---- */
  const DB_NAME = 'genbutsu-tool', STORE = 'records';
- const HEADER_IDS = ['vehicleCode', 'processName', 'engineType', 'ttValue', 'createdDate'];
+ const HEADER_IDS = ['engineType', 'processName', 'ttValue', 'createdDate'];
  let currentRecordId = null, currentRecordName = '';
  const dbOpen = () => new Promise((resolve, reject) => {
   if (!window.indexedDB) { reject(new Error('この環境では保存機能が使えません')); return; }
@@ -1501,7 +1515,7 @@ small.help { display: block; color: #555; font-size: 11px; line-height: 1.45; ma
  const fmtTime = ts => new Date(ts).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
  const saveStatus = msg => { $('saveStatus').textContent = msg; };
  function defaultSaveName() {
-  const code = $('vehicleCode').value !== 'none' ? $('vehicleCode').value + ' ' : '';
+  const code = $('engineType').value !== 'none' ? $('engineType').value + ' ' : '';
   const base = $('processName').value.trim() || '無題';
   return code + base + ' ' + fmtTime(Date.now());
  }
@@ -1520,10 +1534,13 @@ small.help { display: block; color: #555; font-size: 11px; line-height: 1.45; ma
   $('paperSize').value = data.paperSize;
   $('orientation').value = data.orientation;
   $('gridToggle').checked = !!data.gridToggle;
-  HEADER_IDS.forEach(id => { if (data.header && data.header[id] !== undefined) $(id).value = data.header[id]; });
-  /* 車型記号：新形式はヘッダーに保存。古い保存データは、余白の色から車型記号を復元 */
-  const code = (data.header && PAPER_COLORS[data.header.vehicleCode]) ? data.header.vehicleCode : (PAPER_COLORS[data.colorKey] ? data.colorKey : 'none');
-  $('vehicleCode').value = code;
+  HEADER_IDS.forEach(id => { if (id !== 'engineType' && data.header && data.header[id] !== undefined) $(id).value = data.header[id]; });
+  /* E/G型式：新形式はヘッダーに保存。古い保存データは、車型記号・余白の色・E/G型式の文字から復元 */
+  const hdr = data.header || {};
+  const ok = v => v && v !== 'none' && PAPER_COLORS[v];
+  const found = String(hdr.engineType || '').toUpperCase().match(/L4|V6|GD/);
+  const code = ok(hdr.engineType) ? hdr.engineType : ok(hdr.vehicleCode) ? hdr.vehicleCode : ok(data.colorKey) ? data.colorKey : (found ? found[0] : 'none');
+  $('engineType').value = code;
   paperColorKey = code;
   applyPaperColor();
   cells = Array.isArray(data.cells) ? data.cells : [];
