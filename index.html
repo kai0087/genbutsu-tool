@@ -79,6 +79,23 @@ select, input[type=number], input[type=text] {
   color: #111;
 }
 
+/* 長押しで起きる「文字の選択・拡大鏡・画像メニュー」を止める（入力欄だけは文字入力できるよう除外） */
+html, body, .cell, .cell *, .stage-wrap, .stage-wrap * {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+/* 入力欄は文字入力・選択ができるよう、上のルールより優先させる（セレクタを具体的にして強くする） */
+input, textarea, select,
+.stage-wrap input, .stage-wrap textarea, .stage-wrap select,
+html body input, html body textarea, html body select { -webkit-user-select: text; user-select: text; }
+img { -webkit-touch-callout: none; -webkit-user-drag: none; }
+/* ブラウザ側で画面全体が拡大されてしまった時だけ、2本指での拡大縮小（つまんで戻す）を許可する */
+html.zoom-escape, html.zoom-escape body, html.zoom-escape .stage-wrap, html.zoom-escape .stage-wrap * { touch-action: auto !important; }
+#zoomBanner { position: fixed; left: 0; top: 0; z-index: 5000; transform-origin: 0 0; background: #1f6feb; color: #fff; font-size: 14px; font-weight: 700; padding: 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; box-sizing: border-box; }
+#zoomBanner[hidden] { display: none; }
+#zoomBanner button { flex: 0 0 auto; height: 36px; padding: 0 14px; font-size: 14px; background: #fff; color: #1f6feb; border-color: #fff; }
+
 /* ステージ領域：用紙が小さい時は中央、大きい時は左上からスクロール可能 */
 .stage-area {
   flex: 1 1 0;
@@ -435,6 +452,7 @@ small.help { display: block; color: #555; font-size: 11px; line-height: 1.45; ma
 </div>
 <div id="errorBanner" hidden></div>
 <div id="toast" hidden></div>
+<div id="zoomBanner" hidden><span>画面が拡大されています。2本指でつまんで、元に戻してください。</span><button type="button" id="zoomBannerReset">元に戻す</button></div>
 <div id="updateBanner" hidden onclick="location.reload()">新しいバージョンがあります。ここをタップして更新</div>
 
 <!-- 選択マスの種類に応じて切り替わるフローティング・ポップアップ -->
@@ -564,6 +582,7 @@ small.help { display: block; color: #555; font-size: 11px; line-height: 1.45; ma
     <div class="field"><label><input id="fitPrint" type="checkbox" checked> 1枚に収める</label></div>
     <div class="field"><label><input id="debugToggle" type="checkbox"> 診断表示（不具合調査用）</label></div>
     <div class="field"><button type="button" id="forceUpdate">最新版に更新（保存データを消して再読み込み）</button></div>
+    <small class="help" id="appVersion"></small>
     <small class="help" id="status">準備完了。親を追加し、必要な子を配置してください。</small>
   </div>
 </div>
@@ -1229,7 +1248,7 @@ small.help { display: block; color: #555; font-size: 11px; line-height: 1.45; ma
  }
 
  function pointerDown(e) {
-  if (pointers.size >= 2) return;
+  if (zoomEscape || pointers.size >= 2) return;
   const id = +e.currentTarget.dataset.id, c = cells.find(c => c.id === id);
   if (!c || (c.kind === 'parent' && !c.free)) return; /* 親は「タップ」で選択 */
   const changed = selected !== id;
@@ -1302,6 +1321,7 @@ small.help { display: block; color: #555; font-size: 11px; line-height: 1.45; ma
 
  /* 用紙エリアの指の動きを一括で見る（キャプチャ段階） */
  stageWrap.addEventListener('pointerdown', e => {
+  if (zoomEscape) return;
   if (e.isPrimary) { pointers.clear(); pinch = null; pan = null; drag = null; }
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (pointers.size === 2) { startPinch(); return; }
@@ -1370,32 +1390,80 @@ small.help { display: block; color: #555; font-size: 11px; line-height: 1.45; ma
  }
 
  /* ブラウザ側のページ拡大縮小（このアプリの拡大縮小とは別物）が起きたら、自動で元に戻す */
+ const APP_VERSION = '2026-12-04';
+ let zoomEscape = false, zoomedSince = 0, autoHealTries = 0;
+ const zoomBanner = document.getElementById('zoomBanner');
+ const zoomBannerReset = document.getElementById('zoomBannerReset');
+ const metaEl = document.querySelector('meta[name=viewport]');
+ const META_LOCKED = metaEl ? metaEl.getAttribute('content') : '';
+ const META_FREE = 'width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=5,viewport-fit=cover';
+ const currentMeta = () => (zoomEscape ? META_FREE : META_LOCKED);
+
+ /* ブラウザ側のページ拡大縮小（このアプリの用紙の拡大縮小とは別物）が起きたら、元に戻す */
  const pageNeedsHeal = () => !!window.visualViewport && Math.abs(window.visualViewport.scale - 1) > 0.02;
  function resetPageZoom() {
-  const meta = document.querySelector('meta[name=viewport]');
-  if (!meta) return;
-  const base = meta.getAttribute('content');
+  if (!metaEl) return;
   healCount++;
   lastHealAt = Date.now();
-  meta.setAttribute('content', 'width=device-width,initial-scale=1,minimum-scale=0.99,maximum-scale=1.01,viewport-fit=cover');
-  setTimeout(() => { meta.setAttribute('content', base); window.scrollTo(0, 0); }, 80);
+  metaEl.setAttribute('content', 'width=device-width,initial-scale=1,minimum-scale=0.99,maximum-scale=1.01,viewport-fit=cover');
+  setTimeout(() => { metaEl.setAttribute('content', currentMeta()); window.scrollTo(0, 0); }, 80);
+ }
+ /* 拡大中でも見える位置に、案内の帯を出す（画面の固定表示は、拡大すると画面外へ出てしまうため） */
+ function placeZoomBanner() {
+  const vv = window.visualViewport;
+  if (!vv || zoomBanner.hidden) return;
+  zoomBanner.style.width = (vv.width * vv.scale) + 'px';
+  zoomBanner.style.transform = 'translate(' + vv.offsetLeft + 'px,' + vv.offsetTop + 'px) scale(' + (1 / vv.scale) + ')';
+ }
+ function enterZoomEscape() {
+  if (zoomEscape) return;
+  zoomEscape = true;
+  document.documentElement.classList.add('zoom-escape');
+  if (metaEl) metaEl.setAttribute('content', META_FREE); /* つまんで戻せるよう、拡大縮小を許可 */
+  pointers.clear(); pinch = null; pan = null; drag = null;
+  zoomBanner.hidden = false;
+  placeZoomBanner();
+ }
+ function leaveZoomEscape() {
+  if (!zoomEscape) return;
+  zoomEscape = false;
+  document.documentElement.classList.remove('zoom-escape');
+  if (metaEl) metaEl.setAttribute('content', META_LOCKED);
+  zoomBanner.hidden = true;
+  window.scrollTo(0, 0);
+  if (!focusedParentId) fitStage();
+ }
+ function checkZoom() {
+  const vv = window.visualViewport;
+  if (!vv) return;
+  if (Math.abs(vv.scale - 1) > 0.02) {
+   if (!zoomedSince) zoomedSince = Date.now();
+   if (!zoomEscape) {
+    if (!isEditing() && autoHealTries < 2 && Date.now() - lastHealAt > 600) { autoHealTries++; resetPageZoom(); } /* まず自動で戻してみる */
+    if (Date.now() - zoomedSince > 900) enterZoomEscape(); /* 戻らなければ、手でつまんで戻せる状態にする */
+   }
+   placeZoomBanner();
+  } else {
+   zoomedSince = 0; autoHealTries = 0;
+   if (zoomEscape) leaveZoomEscape();
+  }
  }
  let healTimer = null;
- const scheduleHeal = () => {
-  clearTimeout(healTimer);
-  healTimer = setTimeout(() => { if (!isEditing() && pageNeedsHeal() && Date.now() - lastHealAt > 600) resetPageZoom(); }, 400);
- };
+ const scheduleHeal = () => { clearTimeout(healTimer); healTimer = setTimeout(checkZoom, 300); };
  if (window.visualViewport) {
-  window.visualViewport.addEventListener('resize', scheduleHeal);
-  window.visualViewport.addEventListener('scroll', scheduleHeal);
+  window.visualViewport.addEventListener('resize', () => { placeZoomBanner(); scheduleHeal(); });
+  window.visualViewport.addEventListener('scroll', () => { placeZoomBanner(); scheduleHeal(); });
  }
+ setInterval(checkZoom, 1000);
+ zoomBannerReset.onclick = () => { autoHealTries = 0; resetPageZoom(); };
+ $('appVersion').textContent = 'バージョン ' + APP_VERSION;
 
  /* キーボードの高さ(--kb)と、見えてる高さ(--vvh)を測って、編集画面に伝える */
  const rootEl = document.documentElement;
  function updateKeyboard() {
   const vv = window.visualViewport;
   if (!vv) return;
-  const raw = Math.round(window.innerHeight - vv.height - vv.offsetTop);
+  const raw = vv.scale > 1.02 ? 0 : Math.round(window.innerHeight - vv.height - vv.offsetTop);
   rootEl.style.setProperty('--kb', (raw > 80 ? raw : 0) + 'px');
   rootEl.style.setProperty('--vvh', Math.round(vv.height) + 'px');
  }
@@ -1422,7 +1490,7 @@ small.help { display: block; color: #555; font-size: 11px; line-height: 1.45; ma
   const vv = window.visualViewport;
   dbgEl.textContent =
    'pointers=' + pointers.size + ' drag=' + (drag ? 'ON' : '-') + ' pinch=' + (pinch ? 'ON' : '-') + ' pan=' + (pan ? 'ON' : '-') + '\n' +
-   'selected=' + selected + ' scale=' + (+currentScale).toFixed(2) + ' heal=' + healCount + '\n' +
+   'selected=' + selected + ' scale=' + (+currentScale).toFixed(2) + ' heal=' + healCount + ' v=' + APP_VERSION + (zoomEscape ? ' ZOOM!' : '') + '\n' +
    'inner=' + window.innerWidth + 'x' + window.innerHeight + ' scroll=' + window.scrollX + ',' + window.scrollY + '\n' +
    (vv ? 'vv scale=' + vv.scale.toFixed(2) + ' off=' + Math.round(vv.offsetLeft) + ',' + Math.round(vv.offsetTop) + ' size=' + Math.round(vv.width) + 'x' + Math.round(vv.height) : 'vv なし') + '\n' +
    dbgLast;
@@ -1451,7 +1519,20 @@ small.help { display: block; color: #555; font-size: 11px; line-height: 1.45; ma
  window.addEventListener('hashchange', dbgToggle);
  setInterval(() => { if (!dbgEl.hidden) dbgRender(); }, 500);
  dbgToggle();
- ['gesturestart', 'gesturechange', 'gestureend'].forEach(t => document.addEventListener(t, e => e.preventDefault(), { passive: false }));
+ ['gesturestart', 'gesturechange', 'gestureend'].forEach(t => document.addEventListener(t, e => { if (!zoomEscape) e.preventDefault(); }, { passive: false }));
+
+ /* ---- 長押しで、文字の選択・拡大鏡・画像メニューが出ないようにする（入力欄は除く） ---- */
+ const isFormEl = t => !!(t && t.closest && t.closest('input,select,textarea,label,button'));
+ document.addEventListener('contextmenu', e => { if (!isFormEl(e.target)) e.preventDefault(); });
+ document.addEventListener('selectstart', e => { if (!isFormEl(e.target)) e.preventDefault(); });
+ stageWrap.addEventListener('touchstart', e => { if (!zoomEscape && !isFormEl(e.target)) e.preventDefault(); }, { passive: false });
+ document.addEventListener('selectionchange', () => {
+  if (isEditing()) return;
+  const sel = window.getSelection && window.getSelection();
+  if (sel && sel.rangeCount && !sel.isCollapsed) sel.removeAllRanges();
+ });
+ /* 更新用の特別なURL（?fresh=1）で開いた後は、アドレスから目印を消す */
+ if (/[?&]fresh=/.test(location.search)) { try { history.replaceState(null, '', location.pathname + location.hash); } catch (err) {} }
 
  function rotateSelectedImage(delta) {
   const c = selectedCell();
