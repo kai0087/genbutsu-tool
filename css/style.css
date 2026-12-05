@@ -1,0 +1,414 @@
+/*
+ * 現物表示マス編集ツール — 見た目（スタイル）
+ * バージョン 1.0.0（2026-12-05）
+ *
+ * 色・大きさ・重なり順（z-index）・印刷時の見た目はここで変えます。
+ *   - 重なり順（下→上）：親(1) → 画像(20) → 子(30) → 文字画像(40)。枠線は各マスの直上
+ *   - 印刷用の指定は、ファイル後半の「@media print」にあります
+ * くわしくは docs/保守ガイド.md を見てください。
+ */
+:root {
+  font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif;
+  color: #111;
+  background: #222;
+  font-size: 14px;
+  --accent: #0066cc;
+  --danger: #ff8a80;
+}
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: #242426;
+  color: #fff;
+  overflow: hidden;
+}
+html, body { touch-action: pan-x pan-y; }
+.stage-wrap, .stage-wrap * { touch-action: none; }
+body {
+  position: fixed;
+  top: 0; left: 0; right: 0; bottom: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 上部ヘッダー */
+header {
+  height: calc(46px + env(safe-area-inset-top, 0px));
+  min-height: calc(46px + env(safe-area-inset-top, 0px));
+  background: #18181b;
+  color: #fff;
+  padding: calc(6px + env(safe-area-inset-top, 0px)) 10px 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px solid #333;
+  flex-shrink: 0;
+  z-index: 50;
+}
+header strong { font-size: 14px; white-space: nowrap; }
+.header-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+button, select, input { font: inherit; }
+button {
+  padding: 6px 10px;
+  border: 1px solid #666;
+  background: #2e2e32;
+  color: #fff;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+}
+button:active { background: #444; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.danger { background: rgba(217, 48, 37, 0.25); border-color: rgba(255, 138, 128, 0.4); color: var(--danger); }
+select, input[type=number], input[type=text] {
+  padding: 8px 10px;
+  border: 1px solid #888;
+  border-radius: 6px;
+  max-width: 100%;
+  background: #fff;
+  color: #111;
+}
+
+/* 長押しで起きる「文字の選択・拡大鏡・画像メニュー」を止める（入力欄だけは文字入力できるよう除外） */
+html, body, .cell, .cell *, .stage-wrap, .stage-wrap * {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+/* 入力欄は文字入力・選択ができるよう、上のルールより優先させる（セレクタを具体的にして強くする） */
+input, textarea, select,
+.stage-wrap input, .stage-wrap textarea, .stage-wrap select,
+html body input, html body textarea, html body select { -webkit-user-select: text; user-select: text; }
+img { -webkit-touch-callout: none; -webkit-user-drag: none; }
+/* ブラウザ側で画面全体が拡大されてしまった時だけ、2本指での拡大縮小（つまんで戻す）を許可する */
+html.zoom-escape, html.zoom-escape body, html.zoom-escape .stage-wrap, html.zoom-escape .stage-wrap * { touch-action: auto !important; }
+#zoomBanner { position: fixed; left: 0; top: 0; z-index: 5000; transform-origin: 0 0; background: #1f6feb; color: #fff; font-size: 14px; font-weight: 700; padding: 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; box-sizing: border-box; }
+#zoomBanner[hidden] { display: none; }
+#zoomBanner button { flex: 0 0 auto; height: 36px; padding: 0 14px; font-size: 14px; background: #fff; color: #1f6feb; border-color: #fff; }
+
+/* ステージ領域：用紙が小さい時は中央、大きい時は左上からスクロール可能 */
+.stage-area {
+  flex: 1 1 0;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+.stage-wrap {
+  flex: 1 1 0;
+  min-height: 0;
+  position: relative;
+  overflow: auto;
+  padding: 28px 16px 16px;
+  background: #3a3a3e;
+  display: flex;
+  -webkit-overflow-scrolling: touch;
+}
+.stage-sizer {
+  position: relative;
+  flex: 0 0 auto;
+  margin: auto;
+}
+.stage {
+  position: absolute;
+  left: 0; top: 0;
+  background: #ffffff;
+  color: #111;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  transform-origin: 0 0;
+}
+.paper-label {
+  position: absolute;
+  top: 6px;
+  left: 10px;
+  z-index: 5;
+  color: #e5e7eb;
+  font-size: 11px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+#errorBanner {
+  position: fixed;
+  left: 8px; right: 8px; bottom: calc(62px + env(safe-area-inset-bottom, 0px));
+  z-index: 2000;
+  background: #b3261e;
+  color: #fff;
+  font-size: 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+#errorBanner[hidden] { display: none; }
+#updateBanner { position: fixed; left: 8px; right: 8px; top: calc(54px + env(safe-area-inset-top, 0px)); z-index: 2000; background: #1f6feb; color: #fff; font-size: 13px; font-weight: 700; text-align: center; padding: 10px; border-radius: 8px; }
+#updateBanner[hidden] { display: none; }
+
+/* 用紙ヘッダー */
+.sheet-header {
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: 10%;
+  border-bottom: 1px solid #111;
+  /* 2段：左は E/G型式（2段ぶん）、右の上段＝工程名・T/T、下段＝作成日 */
+  display: grid;
+  grid-template-columns: 30mm minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: 1fr 1fr;
+  column-gap: 3mm;
+  row-gap: 1mm;
+  align-items: center;
+  padding: 1.5mm 2.5mm;
+  font-size: 12px;
+  font-weight: 700;
+  background: #fff;
+  z-index: 5;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.sheet-header .hd-eg { grid-column: 1; grid-row: 1 / span 2; display: flex; flex-direction: column; justify-content: center; gap: 1mm; min-width: 0; }
+.sheet-header .hd-eg-label { font-size: 12px; font-weight: 800; line-height: 1; }
+.sheet-header .hd-eg select { width: 100%; font-size: 26px; font-weight: 900; line-height: 1.1; text-align: center; text-align-last: center; border: 1.5px solid #333; border-radius: 0; padding: 1px 2px; background-color: transparent; color: #111; }
+.sheet-header .hd-proc { grid-column: 2; grid-row: 1; }
+.sheet-header .hd-tt   { grid-column: 3; grid-row: 1; }
+.sheet-header .hd-date { grid-column: 2; grid-row: 2; }
+.sheet-header label { display: flex; align-items: center; gap: 3px; white-space: nowrap; min-width: 0; font-size: 12px; font-weight: 800; }
+.sheet-header label input { flex: 1 1 auto; width: 0; min-width: 0; border: 1px solid #777; padding: 2px 3px; font-size: 14px; font-weight: 700; background: transparent; color: #111; }
+.sheet-header .hd-date input { flex: 0 1 38mm; }
+
+#paper { position: absolute; inset: 0; overflow: hidden; }
+.grid-bg {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: linear-gradient(to right, #ddd 1px, transparent 1px),
+                    linear-gradient(to bottom, #ddd 1px, transparent 1px);
+  background-size: 10px 10px;
+}
+
+/* マス（セル）とレイヤー順 */
+.cell {
+  position: absolute;
+  background: #fff;
+  min-width: 5px;
+  min-height: 5px;
+  user-select: none;
+  touch-action: none;
+}
+.cell.text-image {
+  border: none !important;
+  background: transparent !important;
+}
+.cell.selected {
+  outline: 2.5px solid var(--accent);
+  outline-offset: 1px;
+}
+.border-layer { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+/* 枠線の重なり順：各マスの直上＝次の種類のマスの直下 */
+#borderLayer-parent { z-index: 2; }   /* 親(1)  と 画像(20) の間 */
+#borderLayer-free   { z-index: 11; }  /* フリー(10) と 画像(20) の間 */
+#borderLayer-image  { z-index: 26; }  /* 画像(20/選択25) と 子(30) の間 */
+#borderLayer-child  { z-index: 36; }  /* 子(30/選択35) と 文字画像(40) の間 */
+.cell.parent { background: #fff; z-index: 1 !important; }
+.cell.child { z-index: 30 !important; }
+.cell.image-object { z-index: 20 !important; }
+.cell.text-image { z-index: 40 !important; }
+.cell.parent.selected { z-index: 1 !important; }
+.cell.child.selected { z-index: 35 !important; }
+.cell.image-object.selected { z-index: 25 !important; }
+.cell.text-image.selected { z-index: 45 !important; }
+
+.cell-content {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 2px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  pointer-events: none;
+}
+.cell-content img { width: 100%; height: 100%; object-fit: contain; }
+
+/* スマホ指操作用の四隅（4点）大きめ丸型ハンドル */
+.cell .handle {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  background: var(--accent);
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  z-index: 50;
+  touch-action: none;
+}
+.handle.nw { left: -9px; top: -9px; }
+.handle.ne { right: -9px; top: -9px; }
+.handle.sw { left: -9px; bottom: -9px; }
+.handle.se { right: -9px; bottom: -9px; }
+
+/* 選択マスの種類に応じたコンテキスト・ポップアップ */
+.context-popup {
+  position: fixed;
+  z-index: 400;
+  background: rgba(24, 24, 28, 0.96);
+  backdrop-filter: blur(8px);
+  border: 1px solid #555;
+  border-radius: 12px;
+  padding: 6px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  max-width: calc(100vw - 16px);
+  overflow-x: auto;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+  scrollbar-width: none;
+}
+.context-popup::-webkit-scrollbar { display: none; }
+.context-popup[hidden] { display: none; }
+.context-popup .badge {
+  font-size: 10px;
+  color: #93c5fd;
+  font-weight: 700;
+  padding: 0 6px 0 2px;
+  border-right: 1px solid #444;
+  white-space: nowrap;
+}
+.context-popup button {
+  padding: 7px 10px;
+  font-size: 12px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* 下部固定アクションバー */
+.bottom-bar {
+  height: calc(54px + env(safe-area-inset-bottom, 0px));
+  min-height: calc(54px + env(safe-area-inset-bottom, 0px));
+  background: #18181b;
+  border-top: 1px solid #333;
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  padding: 0 6px env(safe-area-inset-bottom, 0px);
+  gap: 5px;
+  flex-shrink: 0;
+  z-index: 60;
+}
+.bottom-bar button {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 40px;
+  font-size: clamp(9px, 2.8vw, 11px); /* 細い画面でも5ボタンが収まるよう、文字を自動で小さくする */
+  padding: 4px 1px;
+  white-space: nowrap;
+}
+#toast { position: fixed; left: 12px; right: 12px; top: calc(56px + env(safe-area-inset-top, 0px)); z-index: 2100; background: rgba(24,24,27,.94); color: #fff; font-size: 13px; padding: 10px 12px; border-radius: 10px; border: 1px solid #555; text-align: center; pointer-events: none; }
+#toast[hidden] { display: none; }
+
+/* ボトムシート＆ダイアログ */
+.sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.55);
+  z-index: 1000;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: var(--kb, 0px); /* キーボードの高さぶん持ち上げる */
+}
+.sheet-backdrop.center-dialog {
+  align-items: center;
+  padding: 15px 15px calc(15px + var(--kb, 0px));
+}
+.sheet-backdrop[hidden] { display: none; }
+.bottom-sheet {
+  width: 100%;
+  max-width: 500px;
+  background: #fff;
+  color: #111;
+  border-radius: 16px 16px 0 0;
+  padding: 16px 18px 24px;
+  max-height: min(82dvh, calc(var(--vvh, 100vh) - 24px)); /* キーボードを除いた見えてる高さ以内 */
+  overflow-y: auto;
+  box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.35);
+}
+.center-dialog .bottom-sheet {
+  border-radius: 14px;
+  max-width: 360px;
+  padding: 16px;
+}
+.sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #e5e7eb;
+}
+.sheet-head h3 { margin: 0; font-size: 15px; color: #111; }
+.sheet-close {
+  background: #e5e7eb;
+  color: #111;
+  border: none;
+  border-radius: 16px;
+  padding: 5px 12px;
+  font-size: 12px;
+  font-weight: 700;
+}
+.field { margin-bottom: 11px; }
+.field label { display: block; font-size: 12px; font-weight: 700; color: #333; margin-bottom: 4px; }
+.field input[type=text], .field input[type=number], .field select { width: 100%; }
+.field input[type=color] { width: 100%; height: 38px; border: 1px solid #ccc; border-radius: 6px; padding: 2px; background: #fff; }
+.row { display: flex; gap: 8px; }
+.row > * { flex: 1; min-width: 0; }
+.sheet-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.sheet-actions button { color: #111; background: #f3f4f6; border-color: #bbb; }
+.sheet-actions button.primary { color: #fff; background: var(--accent); border-color: var(--accent); }
+small.help { display: block; color: #555; font-size: 11px; line-height: 1.45; margin-top: 4px; }
+
+/* iPhoneは文字サイズ16px未満の入力欄をタップすると画面が勝手に拡大されるため、編集画面の入力欄は16pxにする */
+.bottom-sheet input, .bottom-sheet select, .bottom-sheet textarea { font-size: 16px; }
+.save-list { max-height: 34vh; overflow-y: auto; border: 1px solid #ddd; border-radius: 6px; }
+.save-empty { padding: 12px; color: #666; font-size: 13px; }
+.save-row { display: flex; align-items: center; gap: 8px; padding: 8px; border-bottom: 1px solid #eee; }
+.save-row:last-child { border-bottom: none; }
+.save-info { flex: 1; min-width: 0; }
+.save-info strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #111; font-size: 14px; }
+.save-info small { color: #666; font-size: 11px; }
+.save-btns { display: flex; gap: 6px; }
+.save-btns button { color: #111; background: #f3f4f6; border-color: #bbb; }
+.save-btns button.danger { color: #b3261e; background: #fdecea; border-color: #f3b6b2; }
+#saveOverwrite:disabled { opacity: .4; }
+
+.cell.parent.free { z-index: 10 !important; }
+.cell.parent.free.selected { z-index: 10 !important; }
+
+/* 印刷時 */
+@media print {
+  #stage, #paper { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .sheet-header select { -webkit-appearance: none; appearance: none; background-image: none; }
+  html, body { height: auto !important; overflow: visible !important; background: #fff !important; color: #111 !important; display: block !important; position: static !important; }
+  .stage-area { display: block !important; position: static !important; }
+  .stage-sizer { position: static !important; margin: 0 !important; }
+  .stage { position: relative !important; left: 0 !important; top: 0 !important; }
+  #errorBanner { display: none !important; }
+  header, .bottom-bar, .context-popup, .sheet-backdrop, .paper-label, .grid-bg, .handle { display: none !important; }
+  .stage-wrap, .stage-sizer { padding: 0 !important; overflow: visible !important; background: #fff !important; display: block !important; width: auto !important; height: auto !important; }
+  .stage { margin: 0 !important; box-shadow: none !important; transform: none !important; }
+  .cell.selected { outline: none !important; }
+  .cell.text-image { border: none !important; outline: none !important; background: transparent !important; box-shadow: none !important; }
+}

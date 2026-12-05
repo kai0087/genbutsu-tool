@@ -1,13 +1,14 @@
 /*
- * 指示ビラ・レイアウトシミュレータ用 Service Worker
+ * 現物表示マス編集ツール用 Service Worker（バージョン 1.0.0）
  * - 一度開けば、電波がなくても同じページを開ける（オフライン対応）
  * - 開くたびに裏で最新版を取りに行き、内容が変わっていたらページに知らせる
  * - index.html と同じフォルダに置くこと
  * - この sw.js 自体を書き換えた時は、下の CACHE 名の数字を上げる
  * - 緊急用：URLの末尾に ?fresh=1 を付けると、必ず最新版を取得する
  */
-const CACHE = 'indicator-sim-v3';
-const CORE = ['./', './index.html'];
+const CACHE = 'genbutsu-tool-1.0.0';
+/* オフラインで使うために、最初に端末へ保存するファイル。ファイルを増やしたら、ここにも足すこと */
+const CORE = ['./', './index.html', './css/style.css', './js/app.js'];
 
 self.addEventListener('install', event => {
   event.waitUntil(
